@@ -50,6 +50,7 @@ const envSchema = z.object({
 
   // Optional eBay Production compliance (Marketplace Account Deletion Notification)
   EBAY_VERIFICATION_TOKEN: z.string().trim().optional().default(''),
+  EBAY_NOTIFICATION_ENDPOINT_URL: z.string().trim().optional().default(''),
   EBAY_DELETION_ENDPOINT: z.string().trim().optional().default(''),
 });
 

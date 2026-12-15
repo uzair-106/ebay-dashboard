@@ -8,11 +8,11 @@ import {
 } from '../controllers/accountsController';
 import { getOverview } from '../controllers/dashboardController';
 import {
+  getAccountDeletionChallenge,
   getEbayAuthUrl,
   getEbayCallback,
-  getMarketplaceDeletionChallenge,
+  postAccountDeletionNotification,
   postExchangeCode,
-  postMarketplaceDeletionNotification,
 } from '../controllers/ebayController';
 import { getHealth } from '../controllers/healthController';
 import { getSystemStatus, postRunDueSyncs } from '../controllers/systemController';
@@ -32,8 +32,8 @@ router.post('/accounts/:id/disconnect', postDisconnectAccount);
 router.get('/ebay/auth-url', getEbayAuthUrl);
 router.get('/ebay/callback', getEbayCallback);
 router.post('/ebay/exchange-code', postExchangeCode);
-router.get('/ebay/marketplace-deletion', getMarketplaceDeletionChallenge);
-router.post('/ebay/marketplace-deletion', postMarketplaceDeletionNotification);
+router.get('/ebay/account-deletion', getAccountDeletionChallenge);
+router.post('/ebay/account-deletion', postAccountDeletionNotification);
 
 router.get('/sync/run-due', postRunDueSyncs);
 router.post('/sync/run-due', postRunDueSyncs);

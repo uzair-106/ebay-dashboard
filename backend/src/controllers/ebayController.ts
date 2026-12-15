@@ -1,7 +1,12 @@
-import crypto from 'crypto';
 import { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env';
+import {
+  computeChallengeResponse,
+  ebayAccountDeletionPayloadSchema,
+  processAccountDeletionNotification,
+  resolveNotificationEndpointUrl,
+} from '../services/ebayDeletionService';
 import {
   buildAuthorizationUrl,
   exchangeCodeForTokens,
@@ -109,11 +114,11 @@ export async function postExchangeCode(
 
 /**
  * eBay Production Compliance: Marketplace Account Deletion/Closure Challenge (GET)
- * Computes SHA-256(challengeCode + verificationToken + endpoint).
+ * Computes SHA-256(challengeCode + verificationToken + endpointURL).
  */
-export function getMarketplaceDeletionChallenge(req: Request, res: Response): void {
+export function getAccountDeletionChallenge(req: Request, res: Response): void {
   const challengeCode =
-    typeof req.query.challenge_code === 'string' ? req.query.challenge_code : '';
+    typeof req.query.challenge_code === 'string' ? req.query.challenge_code.trim() : '';
 
   if (!challengeCode) {
     res.status(400).json({ success: false, error: 'Missing challenge_code query parameter' });
@@ -123,28 +128,57 @@ export function getMarketplaceDeletionChallenge(req: Request, res: Response): vo
   if (!env.EBAY_VERIFICATION_TOKEN) {
     res.status(500).json({
       success: false,
-      error: 'EBAY_VERIFICATION_TOKEN is not configured on the server',
+      error: 'Verification token is not configured on the server',
     });
     return;
   }
 
-  const endpoint =
-    env.EBAY_DELETION_ENDPOINT ||
-    `${req.protocol}://${req.get('host')}${req.baseUrl}${req.path}`;
+  const forwardedProto = req.get('x-forwarded-proto')?.split(',')[0]?.trim();
+  const protocol = forwardedProto || req.protocol;
+  const fallbackUrl = `${protocol}://${req.get('host')}${req.baseUrl}${req.path}`;
+  const endpointUrl = resolveNotificationEndpointUrl(fallbackUrl);
 
-  const hash = crypto
-    .createHash('sha256')
-    .update(challengeCode)
-    .update(env.EBAY_VERIFICATION_TOKEN)
-    .update(endpoint)
-    .digest('hex');
+  const challengeResponse = computeChallengeResponse(
+    challengeCode,
+    env.EBAY_VERIFICATION_TOKEN,
+    endpointUrl
+  );
 
-  res.status(200).json({ challengeResponse: hash });
+  res.status(200).type('application/json').json({ challengeResponse });
 }
 
 /**
  * eBay Production Compliance: Marketplace Account Deletion/Closure Webhook (POST)
  */
-export function postMarketplaceDeletionNotification(_req: Request, res: Response): void {
-  res.status(200).json({ ok: true });
+export async function postAccountDeletionNotification(
+  req: Request,
+  res: Response
+): Promise<void> {
+  const parsed = ebayAccountDeletionPayloadSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      error: 'Invalid eBay account deletion notification payload',
+      details: parsed.error.flatten().fieldErrors,
+    });
+    return;
+  }
+
+  try {
+    const result = await processAccountDeletionNotification(parsed.data);
+    res.status(200).json({
+      ok: true,
+      duplicate: result.duplicate,
+      accountsAffected: result.accountsAffected,
+    });
+  } catch (err) {
+    console.error('Failed to process eBay account deletion notification:', {
+      notificationId: parsed.data.notification.notificationId,
+      error: err instanceof Error ? err.message : 'Unknown error',
+    });
+    res.status(500).json({
+      success: false,
+      error: 'Failed to process account deletion notification',
+    });
+  }
 }
