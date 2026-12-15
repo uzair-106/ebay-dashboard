@@ -34,8 +34,8 @@ Deploy `/backend` and `/frontend` as two Vercel projects from the same repositor
   - `EBAY_CLIENT_ID=<your-ebay-client-id>`
   - `EBAY_CLIENT_SECRET=<your-ebay-client-secret>`
   - `EBAY_REDIRECT_URI=https://<your-backend-domain>.vercel.app/api/ebay/callback`
-  - `ENABLE_BACKGROUND_CRON=false` *(Vercel Cron calls `/api/sync/run-due` every 30 minutes via `vercel.json`)*
-  - `CRON_SECRET=<random-secret>` *(Vercel automatically sends `Authorization: Bearer <CRON_SECRET>` to cron routes)*
+  - `ENABLE_BACKGROUND_CRON=false` *(On Vercel Hobby plan, use an external free cron like cron-job.org to ping `GET /api/sync/run-due` every 30 min with `Authorization: Bearer <CRON_SECRET>`, or trigger it from `/settings`)*
+  - `CRON_SECRET=<random-secret>` *(Used as `Authorization: Bearer <CRON_SECRET>` for `/api/sync/run-due`)*
 
 ### B. Frontend Project (`/frontend`)
 - **Root Directory:** `frontend`

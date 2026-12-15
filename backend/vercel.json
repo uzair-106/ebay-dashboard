@@ -6,11 +6,5 @@
       "source": "/api/(.*)",
       "destination": "/api/index.ts"
     }
-  ],
-  "crons": [
-    {
-      "path": "/api/sync/run-due",
-      "schedule": "*/30 * * * *"
-    }
   ]
 }
