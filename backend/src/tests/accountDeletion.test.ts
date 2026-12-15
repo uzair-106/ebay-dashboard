@@ -9,7 +9,7 @@ process.env.EBAY_VERIFICATION_TOKEN = 'test_verification_token_32_chars_min_1234
 process.env.EBAY_NOTIFICATION_ENDPOINT_URL =
   'https://ebay-backend.vercel.app/api/ebay/account-deletion';
 
-import { createApp } from '../app';
+import appDefault, { createApp } from '../app';
 import { pool } from '../config/db';
 import { env } from '../config/env';
 import { computeChallengeResponse } from '../services/ebayDeletionService';
@@ -75,6 +75,19 @@ after(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
+describe('Vercel Export & Root Route Compatibility', () => {
+  it('exports default Express function from src/app', () => {
+    assert.equal(typeof appDefault, 'function');
+  });
+
+  it('returns 200 JSON on GET / without unexpected redirects', async () => {
+    const res = await fetch(`${baseUrl}/`, { redirect: 'manual' });
+    const body = (await res.json()) as { ok: boolean };
+    assert.equal(res.status, 200);
+    assert.equal(body.ok, true);
+  });
+});
+
 describe('eBay Marketplace Account Deletion Endpoint (/api/ebay/account-deletion)', () => {
   it('1. returns 400 when challenge_code is missing', async () => {
     const res = await fetch(`${baseUrl}/api/ebay/account-deletion`);
@@ -111,7 +124,8 @@ describe('eBay Marketplace Account Deletion Endpoint (/api/ebay/account-deletion
       .digest('hex');
 
     const res = await fetch(
-      `${baseUrl}/api/ebay/account-deletion?challenge_code=${encodeURIComponent(challengeCode)}`
+      `${baseUrl}/api/ebay/account-deletion?challenge_code=${encodeURIComponent(challengeCode)}`,
+      { redirect: 'manual' }
     );
     const body = (await res.json()) as { challengeResponse: string };
 

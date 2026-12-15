@@ -17,6 +17,14 @@ export function createApp() {
   );
   app.use(express.json({ limit: '1mb' }));
 
+  app.get('/', (_req: Request, res: Response) => {
+    res.status(200).json({
+      ok: true,
+      service: 'ebay-dashboard-backend',
+      health: '/api/health',
+    });
+  });
+
   app.use('/api', apiRoutes);
 
   app.use((_req: Request, res: Response) => {
@@ -33,3 +41,7 @@ export function createApp() {
 
   return app;
 }
+
+const app = createApp();
+
+export default app;
