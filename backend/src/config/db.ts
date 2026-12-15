@@ -2,6 +2,7 @@ import { Pool } from 'pg';
 import { env } from './env';
 
 const isNeonOrSsl =
+  env.DATABASE_URL.includes('sslmode=verify-full') ||
   env.DATABASE_URL.includes('sslmode=require') ||
   env.DATABASE_URL.includes('neon.tech') ||
   env.NODE_ENV === 'production';
@@ -11,7 +12,7 @@ export const pool = new Pool({
   max: 10,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,
-  ssl: isNeonOrSsl ? { rejectUnauthorized: false } : undefined,
+  ssl: isNeonOrSsl ? { rejectUnauthorized: true } : undefined,
 });
 
 pool.on('error', (err) => {
