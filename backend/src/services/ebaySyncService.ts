@@ -8,6 +8,11 @@ import {
   SyncType,
 } from '../types/ebay';
 import { getEbayEndpoints, getValidAccessToken } from './ebayOAuthService';
+import { EbayApiError } from './ebayApiError';
+import {
+  fetchActiveEbayListings,
+  replaceActiveListings,
+} from './ebayListingsService';
 
 export interface SyncResult {
   account_id: string;
@@ -130,6 +135,62 @@ interface NormalizedMetrics {
   logMessage: string;
 }
 
+interface EbayOrder {
+  creationDate?: string;
+  orderFulfillmentStatus?: string;
+  pricingSummary?: { total?: { value?: string } };
+}
+
+export async function fetchRecentEbayOrders(
+  accessToken: string,
+  apiBase: string,
+  createdAfter: string
+): Promise<EbayOrder[]> {
+  const pageSize = 200;
+  const orders: EbayOrder[] = [];
+
+  for (let offset = 0; ; offset += pageSize) {
+    const query = new URLSearchParams({
+      limit: String(pageSize),
+      offset: String(offset),
+      filter: `creationdate:[${createdAfter}..]`,
+    });
+
+    let response: Response;
+    try {
+      response = await fetch(`${apiBase}/sell/fulfillment/v1/order?${query}`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          Accept: 'application/json',
+        },
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'network error';
+      throw new EbayApiError(`Could not reach eBay Fulfillment API: ${reason}`);
+    }
+
+    if (response.status === 401) {
+      throw new EbayApiError('eBay Fulfillment API rejected token (401 Unauthorized).');
+    }
+    if (!response.ok) {
+      throw new EbayApiError(`eBay Fulfillment API failed (HTTP ${response.status}).`);
+    }
+
+    const responseBody = (await response.json().catch(() => ({}))) as {
+      orders?: EbayOrder[];
+    };
+    const pageOrders = responseBody.orders ?? [];
+    if (!Array.isArray(pageOrders)) {
+      throw new EbayApiError('eBay Fulfillment API returned an invalid orders response.');
+    }
+
+    orders.push(...pageOrders);
+    if (pageOrders.length < pageSize) {
+      return orders;
+    }
+  }
+}
+
 async function fetchLiveEbayMetrics(
   accessToken: string,
   prev: Record<string, unknown> | undefined
@@ -144,66 +205,39 @@ async function fetchLiveEbayMetrics(
   let salesYtd = prev ? Number(prev.sales_ytd) : 0;
 
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-  const ordersRes = await fetch(
-    `${apiBase}/sell/fulfillment/v1/order?limit=50&filter=creationdate:%5B${encodeURIComponent(
-      thirtyDaysAgo
-    )}..%5D`,
-    {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        Accept: 'application/json',
-      },
-    }
-  );
-
-  if (ordersRes.status === 401) {
-    throw new Error('eBay Fulfillment API rejected token (401 Unauthorized)');
-  }
 
   const notes: string[] = [];
+  const orders = await fetchRecentEbayOrders(accessToken, apiBase, thirtyDaysAgo);
+  const nowMs = Date.now();
+  const startOfDay = new Date();
+  startOfDay.setHours(0, 0, 0, 0);
+  const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
 
-  if (ordersRes.ok) {
-    const ordersJson = (await ordersRes.json()) as {
-      orders?: Array<{
-        creationDate?: string;
-        orderFulfillmentStatus?: string;
-        pricingSummary?: { total?: { value?: string } };
-      }>;
-    };
-    const orders = ordersJson.orders ?? [];
-    const nowMs = Date.now();
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
-    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+  let calcToday = 0;
+  let calc7d = 0;
+  let calc30d = 0;
+  let calcDispatch = 0;
 
-    let calcToday = 0;
-    let calc7d = 0;
-    let calc30d = 0;
-    let calcDispatch = 0;
-
-    for (const order of orders) {
-      const amount = Number(order.pricingSummary?.total?.value ?? 0);
-      const createdMs = order.creationDate ? new Date(order.creationDate).getTime() : 0;
-      calc30d += amount;
-      if (createdMs >= nowMs - sevenDaysMs) calc7d += amount;
-      if (createdMs >= startOfDay.getTime()) calcToday += amount;
-      if (
-        order.orderFulfillmentStatus === 'NOT_STARTED' ||
-        order.orderFulfillmentStatus === 'IN_PROGRESS'
-      ) {
-        calcDispatch += 1;
-      }
+  for (const order of orders) {
+    const amount = Number(order.pricingSummary?.total?.value ?? 0);
+    const createdMs = order.creationDate ? new Date(order.creationDate).getTime() : 0;
+    calc30d += amount;
+    if (createdMs >= nowMs - sevenDaysMs) calc7d += amount;
+    if (createdMs >= startOfDay.getTime()) calcToday += amount;
+    if (
+      order.orderFulfillmentStatus === 'NOT_STARTED' ||
+      order.orderFulfillmentStatus === 'IN_PROGRESS'
+    ) {
+      calcDispatch += 1;
     }
-
-    salesToday = round2(calcToday);
-    sales7d = round2(calc7d);
-    sales30d = round2(calc30d);
-    salesYtd = round2(Math.max(salesYtd, calc30d));
-    awaitingDispatch = calcDispatch;
-    notes.push(`Fulfillment: ${orders.length} order(s)`);
-  } else {
-    notes.push(`Fulfillment HTTP ${ordersRes.status}`);
   }
+
+  salesToday = round2(calcToday);
+  sales7d = round2(calc7d);
+  sales30d = round2(calc30d);
+  salesYtd = round2(Math.max(salesYtd, calc30d));
+  awaitingDispatch = calcDispatch;
+  notes.push(`Fulfillment: ${orders.length} order(s)`);
 
   // 2. Seller Standards Profile (Analytics API)
   let defectRate = prev ? Number(prev.defect_rate) : 0;
@@ -213,15 +247,18 @@ async function fetchLiveEbayMetrics(
     ? (prev.current_seller_level as SellerLevel)
     : 'Above Standard';
 
-  const standardsRes = await fetch(
-    `${apiBase}/sell/analytics/v1/seller_standards_profile`,
-    {
+  let standardsRes: Response;
+  try {
+    standardsRes = await fetch(`${apiBase}/sell/analytics/v1/seller_standards_profile`, {
       headers: {
         Authorization: `Bearer ${accessToken}`,
         Accept: 'application/json',
       },
-    }
-  );
+    });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : 'network error';
+    throw new EbayApiError(`Could not reach the eBay Analytics API: ${reason}`);
+  }
 
   if (standardsRes.ok) {
     const stdJson = (await standardsRes.json()) as {
@@ -321,7 +358,7 @@ export class HybridEbaySyncService implements EbaySyncService {
     options?: SyncOptions
   ): Promise<SyncResult> {
     const accountRes = await pool.query(
-      `SELECT id, account_name, status, connection_mode, last_synced_at, sync_cooldown_until
+      `SELECT id, account_name, marketplace, status, connection_mode, last_synced_at, sync_cooldown_until
        FROM ebay_accounts
        WHERE id = $1`,
       [accountId]
@@ -380,7 +417,15 @@ export class HybridEbaySyncService implements EbaySyncService {
     try {
       if (mode === 'oauth') {
         const accessToken = await getValidAccessToken(accountId);
-        metrics = await fetchLiveEbayMetrics(accessToken, prev);
+        const [liveMetrics, activeListings] = await Promise.all([
+          fetchLiveEbayMetrics(accessToken, prev),
+          fetchActiveEbayListings(accessToken, String(account.marketplace)),
+        ]);
+        await replaceActiveListings(accountId, activeListings);
+        metrics = {
+          ...liveMetrics,
+          logMessage: `${liveMetrics.logMessage}; Active listings: ${activeListings.length}`,
+        };
       } else {
         metrics = simulateTestMetrics(prev, triggerType);
       }

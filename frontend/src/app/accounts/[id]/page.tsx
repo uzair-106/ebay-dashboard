@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Clock,
   DollarSign,
+  ExternalLink,
   Package,
   TrendingUp,
   Unplug,
@@ -25,7 +26,11 @@ import {
 } from '@/components/Badges';
 import { StatCard } from '@/components/StatCard';
 import { ErrorRetryCard, PageSkeleton } from '@/components/ui/StateViews';
-import { useAccountDetail, useDisconnectAccount } from '@/hooks/useDashboard';
+import {
+  useAccountDetail,
+  useAccountProducts,
+  useDisconnectAccount,
+} from '@/hooks/useDashboard';
 import { formatCurrency, formatDateTime, formatRelativeTime } from '@/lib/format';
 
 type SyncLogFilter = 'all' | 'success' | 'failed' | 'skipped_cooldown';
@@ -34,6 +39,7 @@ export default function AccountDetailPage() {
   const params = useParams<{ id: string }>();
   const accountId = typeof params?.id === 'string' ? params.id : '';
   const { data, isLoading, isError, error, refetch } = useAccountDetail(accountId);
+  const productsQuery = useAccountProducts(accountId);
   const disconnectMutation = useDisconnectAccount();
   const [logFilter, setLogFilter] = useState<SyncLogFilter>('all');
 
@@ -93,6 +99,9 @@ export default function AccountDetailPage() {
           <p className="text-xs text-slate-500">
             User ID: <span className="font-mono text-slate-700">{account.ebay_user_id}</span> · Last
             synced {formatRelativeTime(account.last_synced_at)}
+            {account.oauth_authorized_at
+              ? ` · Authorized ${formatDateTime(account.oauth_authorized_at)}`
+              : ''}
             {account.token_expires_at
               ? ` · Token expires ${formatDateTime(account.token_expires_at)}`
               : ''}
@@ -175,6 +184,92 @@ export default function AccountDetailPage() {
           index={4}
         />
       </div>
+
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">Active eBay Listings</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              {productsQuery.data
+                ? `${productsQuery.data.products.length} active listing(s)`
+                : 'Synced with the latest account sync'}
+            </p>
+          </div>
+        </div>
+
+        {productsQuery.isError ? (
+          <p role="alert" className="px-5 py-6 text-sm text-rose-700">
+            Unable to load saved eBay listings. {productsQuery.error.message}
+          </p>
+        ) : productsQuery.isLoading ? (
+          <p className="px-5 py-6 text-sm text-slate-500">Loading listings…</p>
+        ) : account.connection_mode !== 'oauth' ? (
+          <p className="px-5 py-6 text-sm text-slate-500">
+            Live listings are not retrieved for test-mode accounts.
+          </p>
+        ) : account.status === 'disconnected' ? (
+          <p className="px-5 py-6 text-sm text-slate-500">
+            This seller is disconnected. Re-authorize the account to retrieve its listings.
+          </p>
+        ) : account.status === 'token_expired' ? (
+          <p className="px-5 py-6 text-sm text-amber-700">
+            Seller authorization has expired. Re-authorize the account before syncing listings.
+          </p>
+        ) : productsQuery.data?.products.length === 0 ? (
+          <p className="px-5 py-6 text-sm text-slate-500">
+            {account.last_synced_at
+              ? 'eBay returned no active listings. The account remains connected.'
+              : account.last_sync_error
+                ? 'No listing data is available because the latest sync failed. See the Last Sync Error above.'
+                : 'No listing sync has run yet. Sync this connected account to retrieve its listings.'}
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-5 py-2.5 font-medium">Listing</th>
+                  <th className="px-4 py-2.5 font-medium">SKU</th>
+                  <th className="px-4 py-2.5 text-right font-medium">Price</th>
+                  <th className="px-5 py-2.5 text-right font-medium">Available / Sold</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {productsQuery.data?.products.map((product) => (
+                  <tr key={product.item_id}>
+                    <td className="px-5 py-3">
+                      <div className="font-medium text-slate-900">{product.title}</div>
+                      <div className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
+                        Item {product.item_id}
+                        {product.listing_url ? (
+                          <a
+                            href={product.listing_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={`Open ${product.title} on eBay`}
+                            className="text-indigo-600 hover:text-indigo-800"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-600">{product.sku ?? '—'}</td>
+                    <td className="px-4 py-3 text-right text-sm text-slate-700">
+                      {product.current_price === null
+                        ? '—'
+                        : formatCurrency(product.current_price, account.marketplace)}
+                    </td>
+                    <td className="px-5 py-3 text-right text-xs text-slate-600">
+                      {product.quantity ?? '—'} / {product.quantity_sold ?? '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       {/* Seller Performance & Open Issues */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">

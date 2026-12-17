@@ -47,6 +47,7 @@ export const EbayAccountSchema = z.object({
   marketplace: z.string(),
   status: AccountStatusSchema,
   connection_mode: ConnectionModeSchema.default('test'),
+  oauth_authorized_at: z.string().nullable().optional(),
   token_expires_at: z.string().nullable(),
   refresh_token_expires_at: z.string().nullable().optional(),
   last_synced_at: z.string().nullable(),
@@ -142,6 +143,21 @@ export const AccountDetailResponseSchema = z.object({
   latest_snapshot: AccountSnapshotSchema.nullable(),
   snapshot_history: z.array(AccountSnapshotSchema),
   sync_logs: z.array(SyncLogSchema),
+});
+
+export const ActiveEbayListingSchema = z.object({
+  item_id: z.string(),
+  title: z.string(),
+  sku: z.string().nullable(),
+  current_price: z.number().nullable(),
+  currency: z.string().nullable(),
+  quantity: z.number().nullable(),
+  quantity_sold: z.number().nullable(),
+  listing_url: z.string().nullable(),
+});
+
+export const AccountProductsResponseSchema = z.object({
+  products: z.array(ActiveEbayListingSchema),
 });
 
 export const SyncResponseSchema = z.object({
@@ -290,6 +306,9 @@ export const api = {
   },
 
   getAccountDetail: (id: string) => fetchJson(`/accounts/${id}`, AccountDetailResponseSchema),
+
+  getAccountProducts: (id: string) =>
+    fetchJson(`/accounts/${id}/products`, AccountProductsResponseSchema),
 
   createTestAccount: (payload: CreateTestAccountPayload) =>
     fetchJson(

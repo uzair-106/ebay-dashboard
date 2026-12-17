@@ -10,12 +10,22 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ErrorRetryCard } from '@/components/ui/StateViews';
-import { useRunDueSyncs, useSystemStatus } from '@/hooks/useDashboard';
+import { useAccounts, useRunDueSyncs, useSystemStatus } from '@/hooks/useDashboard';
 import { formatDateTime } from '@/lib/format';
 
 export default function SettingsPage() {
   const { data: status, isLoading, isError, error, refetch } = useSystemStatus();
+  const accountsQuery = useAccounts();
+  const accountsData = accountsQuery.data;
   const runDueMutation = useRunDueSyncs();
+  const oauthAccounts =
+    accountsData?.accounts.filter((account) => account.connection_mode === 'oauth') ?? [];
+  const authorizedAccounts = oauthAccounts.filter(
+    (account) => Boolean(account.oauth_authorized_at)
+  ).length;
+  const connectedAccounts = oauthAccounts.filter(
+    (account) => account.status === 'connected'
+  ).length;
 
   return (
     <div className="space-y-6">
@@ -70,6 +80,11 @@ export default function SettingsPage() {
             </div>
 
             <div className="space-y-3 text-sm">
+              <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 px-3.5 py-2.5 text-xs text-indigo-900">
+                Backend OAuth configuration only enables authorization. A real seller account is
+                connected separately through OAuth; test accounts use synthetic data and do not
+                verify eBay credentials.
+              </div>
               <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3.5 py-2.5">
                 <div className="flex items-center gap-2">
                   <Database className="h-4 w-4 text-slate-500" />
@@ -89,6 +104,21 @@ export default function SettingsPage() {
               </div>
 
               <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3.5 py-2.5">
+                <span className="font-medium text-slate-700">eBay OAuth configuration</span>
+                {status.oauth.configured ? (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                    <CheckCircle2 className="h-4 w-4" />
+                    Configured
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
+                    <XCircle className="h-4 w-4" />
+                    Incomplete
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3.5 py-2.5">
                 <span className="font-medium text-slate-700">eBay Client ID</span>
                 {status.oauth.has_client_id ? (
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
@@ -98,7 +128,7 @@ export default function SettingsPage() {
                 ) : (
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
                     <XCircle className="h-4 w-4" />
-                    Not Set (Test Mode)
+                    Not configured
                   </span>
                 )}
               </div>
@@ -113,10 +143,44 @@ export default function SettingsPage() {
                 ) : (
                   <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
                     <XCircle className="h-4 w-4" />
-                    Not Set (Test Mode)
+                    Not configured
                   </span>
                 )}
               </div>
+
+              <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3.5 py-2.5">
+                <span className="font-medium text-slate-700">Live test connection</span>
+                <span className="text-xs font-semibold text-slate-600">
+                  Not run by this application
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3.5 py-2.5">
+                <span className="font-medium text-slate-700">Seller accounts authorized</span>
+                <span className="text-xs font-semibold text-slate-900">
+                  {accountsQuery.isError
+                    ? 'Unavailable'
+                    : accountsData
+                      ? authorizedAccounts
+                      : 'Loading'}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3.5 py-2.5">
+                <span className="font-medium text-slate-700">Seller accounts connected</span>
+                <span className="text-xs font-semibold text-slate-900">
+                  {accountsQuery.isError
+                    ? 'Unavailable'
+                    : accountsData
+                      ? connectedAccounts
+                      : 'Loading'}
+                </span>
+              </div>
+              {accountsQuery.isError ? (
+                <p role="alert" className="text-xs text-rose-700">
+                  Could not load seller authorization status.
+                </p>
+              ) : null}
 
               <div className="rounded-lg bg-slate-50 px-3.5 py-2.5 text-xs">
                 <div className="flex items-center justify-between">
@@ -125,7 +189,7 @@ export default function SettingsPage() {
                     {status.oauth.environment}
                   </span>
                 </div>
-                <p className="mt-2 font-medium text-slate-500">Redirect URI</p>
+                <p className="mt-2 font-medium text-slate-500">eBay RuName (OAuth redirect ID)</p>
                 <p className="mt-0.5 font-mono text-slate-700 break-all">
                   {status.oauth.redirect_uri}
                 </p>

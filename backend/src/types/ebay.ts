@@ -15,12 +15,24 @@ export interface EbayAccount {
   marketplace: string;
   status: AccountStatus;
   connection_mode: ConnectionMode;
+  oauth_authorized_at: string | null;
   token_expires_at: string | null;
   refresh_token_expires_at: string | null;
   last_synced_at: string | null;
   last_sync_error: string | null;
   sync_cooldown_until: string | null;
   created_at: string;
+}
+
+export interface ActiveEbayListing {
+  item_id: string;
+  title: string;
+  sku: string | null;
+  current_price: number | null;
+  currency: string | null;
+  quantity: number | null;
+  quantity_sold: number | null;
+  listing_url: string | null;
 }
 
 export interface AccountSnapshot {

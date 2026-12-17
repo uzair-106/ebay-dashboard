@@ -7,7 +7,7 @@ This project uses **Neon PostgreSQL** for storage and is structured so **Vercel*
 ## 1. Database Setup (Neon PostgreSQL)
 
 1. Create a Neon project and copy the **pooled** connection string (`?sslmode=require`).
-2. Run both SQL migrations and (optionally) the 5-account sample seed:
+2. Run all SQL migrations and (optionally) the 5-account sample seed:
    ```bash
    cd backend
    npm install
@@ -33,7 +33,8 @@ Deploy `/backend` and `/frontend` as two Vercel projects from the same repositor
   - `EBAY_ENV=production` (or `sandbox`)
   - `EBAY_CLIENT_ID=<your-ebay-client-id>`
   - `EBAY_CLIENT_SECRET=<your-ebay-client-secret>`
-  - `EBAY_REDIRECT_URI=https://<your-backend-domain>.vercel.app/api/ebay/callback`
+  - `EBAY_REDIRECT_URI=<the-RuName-configured-in-the-eBay-Developer-Portal>`
+    *(The RuName points to the backend callback URL in eBay; do not put the callback URL itself here.)*
   - `ENABLE_BACKGROUND_CRON=false` *(On Vercel Hobby plan, use an external free cron like cron-job.org to ping `GET /api/sync/run-due` every 30 min with `Authorization: Bearer <CRON_SECRET>`, or trigger it from `/settings`)*
   - `CRON_SECRET=<random-secret>` *(Used as `Authorization: Bearer <CRON_SECRET>` for `/api/sync/run-due`)*
 
@@ -61,7 +62,7 @@ When you outgrow serverless timeouts or want continuous high-frequency backgroun
    ```
 3. **Configure `backend/.env`:**
    - Keep the exact same Neon `DATABASE_URL` and `ENCRYPTION_KEY` (zero database migration needed).
-   - Update `EBAY_REDIRECT_URI` to your VPS API domain (e.g. `https://api.yourdomain.com/api/ebay/callback`).
+   - Keep `EBAY_REDIRECT_URI` set to the RuName configured in the eBay Developer Portal. If your callback domain changes, update the destination URL behind that RuName in the portal.
    - Set `ENABLE_BACKGROUND_CRON=false` if running the dedicated PM2 worker (`ecosystem.config.cjs`), or `true` if running a single process.
 4. **Start API + Persistent Sync Worker with PM2:**
    ```bash

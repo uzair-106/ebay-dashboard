@@ -9,6 +9,7 @@ export const queryKeys = {
   overview: ['dashboard', 'overview'] as const,
   accounts: (filters?: AccountsFilterParams) => ['accounts', filters ?? {}] as const,
   accountDetail: (id: string) => ['accounts', id] as const,
+  accountProducts: (id: string) => ['accounts', id, 'products'] as const,
 };
 
 export function useHealth() {
@@ -53,6 +54,14 @@ export function useAccountDetail(id: string) {
   });
 }
 
+export function useAccountProducts(id: string) {
+  return useQuery({
+    queryKey: queryKeys.accountProducts(id),
+    queryFn: () => api.getAccountProducts(id),
+    enabled: Boolean(id),
+  });
+}
+
 export function useSyncAccount() {
   const queryClient = useQueryClient();
 
@@ -62,6 +71,7 @@ export function useSyncAccount() {
       queryClient.invalidateQueries({ queryKey: ['accounts'] });
       queryClient.invalidateQueries({ queryKey: queryKeys.overview });
       queryClient.invalidateQueries({ queryKey: queryKeys.accountDetail(accountId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.accountProducts(accountId) });
     },
   });
 }

@@ -62,8 +62,8 @@ function AccountsContent() {
       setBanner({
         type: 'success',
         text: accountName
-          ? `Connected eBay account "${accountName}" via OAuth 2.0.`
-          : 'Connected eBay account via OAuth 2.0.',
+          ? `Seller "${accountName}" was authorized, identity verified, and connected via OAuth 2.0.`
+          : 'The seller was authorized, identity verified, and connected via OAuth 2.0.',
       });
       refetch();
       refetchOverview();
@@ -115,7 +115,8 @@ function AccountsContent() {
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-slate-900">eBay Accounts</h1>
           <p className="text-sm text-slate-500">
-            Search, filter, connect OAuth stores, or trigger manual syncs across seller accounts.
+            Search, filter, authorize real sellers with OAuth, or trigger manual syncs. Test
+            accounts use synthetic data and do not validate eBay credentials.
           </p>
         </div>
 
@@ -212,7 +213,7 @@ function AccountsContent() {
             )}
             <div>
               <p className="font-semibold">
-                {banner.type === 'success' ? 'Account Connected' : 'Connection Error'}
+              {banner.type === 'success' ? 'Seller Account Connected' : 'Authorization Failed'}
               </p>
               <p className="mt-0.5 text-xs">{banner.text}</p>
               {banner.type === 'error' && banner.text.includes('EBAY_CLIENT_ID') ? (

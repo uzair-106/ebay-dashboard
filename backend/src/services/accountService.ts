@@ -38,6 +38,9 @@ function mapAccountRow(row: Record<string, unknown>): EbayAccount {
     marketplace: String(row.marketplace),
     status: row.status as AccountStatus,
     connection_mode: (row.connection_mode as ConnectionMode) || 'test',
+    oauth_authorized_at: row.oauth_authorized_at
+      ? new Date(row.oauth_authorized_at as string | Date).toISOString()
+      : null,
     token_expires_at: row.token_expires_at
       ? new Date(row.token_expires_at as string | Date).toISOString()
       : null,

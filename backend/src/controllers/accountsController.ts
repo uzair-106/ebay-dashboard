@@ -8,6 +8,8 @@ import {
 } from '../services/accountService';
 import { disconnectAccount, OAuthFlowError, TokenRefreshError } from '../services/ebayOAuthService';
 import { AccountNotFoundError, ebaySyncService } from '../services/ebaySyncService';
+import { listActiveListings } from '../services/ebayListingsService';
+import { EbayApiError } from '../services/ebayApiError';
 
 const uuidParamSchema = z.string().uuid('Invalid account ID format (expected UUID)');
 
@@ -72,6 +74,33 @@ export async function getAccountDetail(
   }
 }
 
+export async function getAccountProducts(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const parsedId = uuidParamSchema.safeParse(req.params.id);
+    if (!parsedId.success) {
+      res.status(400).json({
+        success: false,
+        error: parsedId.error.issues[0]?.message ?? 'Invalid account ID',
+      });
+      return;
+    }
+
+    await getAccountById(parsedId.data);
+    const products = await listActiveListings(parsedId.data);
+    res.json({ products });
+  } catch (err) {
+    if (err instanceof AccountNotFoundError) {
+      res.status(404).json({ success: false, error: err.message });
+      return;
+    }
+    next(err);
+  }
+}
+
 export async function postTestConnect(
   req: Request,
   res: Response,
@@ -124,6 +153,10 @@ export async function postSyncAccount(
     }
     if (err instanceof TokenRefreshError) {
       res.status(401).json({ success: false, error: err.message, code: 'TOKEN_EXPIRED' });
+      return;
+    }
+    if (err instanceof EbayApiError) {
+      res.status(502).json({ success: false, error: err.message, code: 'EBAY_API_ERROR' });
       return;
     }
     next(err);

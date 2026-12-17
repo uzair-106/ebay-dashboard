@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   getAccountDetail,
+  getAccountProducts,
   getAccounts,
   postDisconnectAccount,
   postSyncAccount,
@@ -26,6 +27,7 @@ router.get('/dashboard/overview', getOverview);
 router.get('/accounts', getAccounts);
 router.post('/accounts/test-connect', postTestConnect);
 router.get('/accounts/:id', getAccountDetail);
+router.get('/accounts/:id/products', getAccountProducts);
 router.post('/accounts/:id/sync', postSyncAccount);
 router.post('/accounts/:id/disconnect', postDisconnectAccount);
 

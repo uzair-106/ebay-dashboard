@@ -13,7 +13,7 @@ export const EBAY_OAUTH_SCOPES = [
 export class OAuthNotConfiguredError extends Error {
   constructor() {
     super(
-      'eBay OAuth credentials (EBAY_CLIENT_ID / EBAY_CLIENT_SECRET) are not configured in backend .env.'
+      'eBay OAuth credentials (EBAY_CLIENT_ID / EBAY_CLIENT_SECRET) are not configured in the backend environment.'
     );
     this.name = 'OAuthNotConfiguredError';
   }
@@ -30,22 +30,6 @@ export class TokenRefreshError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'TokenRefreshError';
-  }
-}
-
-interface PendingStateEntry {
-  accountId?: string;
-  expiresAt: number;
-}
-
-const pendingOAuthStates = new Map<string, PendingStateEntry>();
-
-function pruneExpiredStates(): void {
-  const now = Date.now();
-  for (const [key, entry] of pendingOAuthStates.entries()) {
-    if (entry.expiresAt < now) {
-      pendingOAuthStates.delete(key);
-    }
   }
 }
 
@@ -119,39 +103,47 @@ async function fetchEbayUserIdentity(accessToken: string): Promise<{
   marketplace: string;
 }> {
   const { identityUrl } = getEbayEndpoints();
+  let res: Response;
   try {
-    const res = await fetch(identityUrl, {
+    res = await fetch(identityUrl, {
       headers: {
         Authorization: `Bearer ${accessToken}`,
         Accept: 'application/json',
       },
     });
-    if (res.ok) {
-      const json = (await res.json()) as Record<string, unknown>;
-      const username = typeof json.username === 'string' ? json.username : null;
-      const userId = typeof json.userId === 'string' ? json.userId : null;
-      const marketplace =
-        typeof json.registrationMarketplaceId === 'string'
-          ? json.registrationMarketplaceId
-          : 'EBAY_GB';
-
-      if (username || userId) {
-        return {
-          ebayUserId: username || userId!,
-          accountName: username || `eBay Seller (${userId})`,
-          marketplace,
-        };
-      }
-    }
-  } catch {
-    // Commerce identity scope may not be enabled on all eBay apps; fall back cleanly.
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : 'network error';
+    throw new OAuthFlowError(`Could not verify the authorized eBay seller identity: ${reason}`);
   }
 
-  const fallbackSuffix = crypto.randomBytes(3).toString('hex');
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    const reason =
+      typeof data.errors === 'string'
+        ? data.errors
+        : typeof data.error === 'string'
+          ? data.error
+          : `HTTP ${res.status}`;
+    throw new OAuthFlowError(`eBay identity verification failed: ${reason}`);
+  }
+
+  const userId = typeof data.userId === 'string' ? data.userId.trim() : '';
+  if (!userId) {
+    throw new OAuthFlowError(
+      'eBay authorized the token but did not return a seller ID; the account was not connected.'
+    );
+  }
+  if (typeof data.registrationMarketplaceId !== 'string' || !data.registrationMarketplaceId.trim()) {
+    throw new OAuthFlowError(
+      'eBay did not return the seller marketplace; the account was not connected.'
+    );
+  }
+
+  const username = typeof data.username === 'string' ? data.username.trim() : '';
   return {
-    ebayUserId: `ebay_oauth_${fallbackSuffix}`,
-    accountName: `eBay Store (${fallbackSuffix})`,
-    marketplace: 'EBAY_GB',
+    ebayUserId: userId,
+    accountName: username || `eBay Seller (${userId})`,
+    marketplace: data.registrationMarketplaceId.trim(),
   };
 }
 
@@ -163,23 +155,27 @@ export async function buildAuthorizationUrl(accountId?: string): Promise<{
     throw new OAuthNotConfiguredError();
   }
 
-  pruneExpiredStates();
   const state = crypto.randomBytes(24).toString('hex');
+  const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+  await pool.query('DELETE FROM ebay_oauth_states WHERE expires_at <= NOW()');
 
   if (accountId) {
     const res = await pool.query(
-      'UPDATE ebay_accounts SET oauth_state = $1 WHERE id = $2 RETURNING id',
-      [state, accountId]
+      `INSERT INTO ebay_oauth_states (state, account_id, expires_at)
+       SELECT $1, id, $3 FROM ebay_accounts WHERE id = $2
+       RETURNING state`,
+      [state, accountId, expiresAt]
     );
     if (res.rowCount === 0) {
       throw new OAuthFlowError(`Account ${accountId} not found`);
     }
+  } else {
+    await pool.query(
+      `INSERT INTO ebay_oauth_states (state, account_id, expires_at)
+       VALUES ($1, NULL, $2)`,
+      [state, expiresAt]
+    );
   }
-
-  pendingOAuthStates.set(state, {
-    accountId,
-    expiresAt: Date.now() + 15 * 60 * 1000,
-  });
 
   const { authBase } = getEbayEndpoints();
   const url = new URL(authBase);
@@ -194,32 +190,28 @@ export async function buildAuthorizationUrl(accountId?: string): Promise<{
 
 export async function exchangeCodeForTokens(
   code: string,
-  state?: string
+  state: string
 ): Promise<{ accountId: string; accountName: string; ebayUserId: string }> {
   if (!code) {
     throw new OAuthFlowError('Authorization code is required');
   }
-
-  pruneExpiredStates();
-  let targetAccountId: string | undefined;
-
-  if (state) {
-    const inMemory = pendingOAuthStates.get(state);
-    if (inMemory) {
-      targetAccountId = inMemory.accountId;
-      pendingOAuthStates.delete(state);
-    } else {
-      const dbStateRes = await pool.query(
-        'SELECT id FROM ebay_accounts WHERE oauth_state = $1 LIMIT 1',
-        [state]
-      );
-      if ((dbStateRes.rowCount ?? 0) > 0) {
-        targetAccountId = String(dbStateRes.rows[0].id);
-      } else {
-        throw new OAuthFlowError('Invalid or expired OAuth state parameter');
-      }
-    }
+  if (!state) {
+    throw new OAuthFlowError('OAuth state parameter is required');
   }
+
+  const stateRes = await pool.query(
+    `DELETE FROM ebay_oauth_states
+     WHERE state = $1 AND expires_at > NOW()
+     RETURNING account_id`,
+    [state]
+  );
+  if (stateRes.rowCount === 0) {
+    await pool.query('DELETE FROM ebay_oauth_states WHERE state = $1', [state]);
+    throw new OAuthFlowError('Invalid or expired OAuth state parameter; start authorization again.');
+  }
+  const targetAccountId = stateRes.rows[0].account_id
+    ? String(stateRes.rows[0].account_id)
+    : undefined;
 
   const params = new URLSearchParams({
     grant_type: 'authorization_code',
@@ -228,6 +220,11 @@ export async function exchangeCodeForTokens(
   });
 
   const tokenData = await requestEbayToken(params);
+  if (!tokenData.refresh_token) {
+    throw new OAuthFlowError(
+      'eBay did not return a refresh token. Confirm the app scopes and re-authorize before connecting this seller.'
+    );
+  }
   const identity = await fetchEbayUserIdentity(tokenData.access_token);
 
   const now = new Date();
@@ -250,6 +247,19 @@ export async function exchangeCodeForTokens(
     let ebayUserId: string;
 
     if (targetAccountId) {
+      const targetRes = await client.query(
+        'SELECT id, ebay_user_id FROM ebay_accounts WHERE id = $1 FOR UPDATE',
+        [targetAccountId]
+      );
+      if (targetRes.rowCount === 0) {
+        throw new OAuthFlowError(`Account ${targetAccountId} not found`);
+      }
+      if (String(targetRes.rows[0].ebay_user_id) !== identity.ebayUserId) {
+        throw new OAuthFlowError(
+          'The authorized eBay seller does not match the account selected for connection.'
+        );
+      }
+
       const updateRes = await client.query(
         `UPDATE ebay_accounts
          SET status = 'connected',
@@ -258,11 +268,19 @@ export async function exchangeCodeForTokens(
              encrypted_refresh_token = COALESCE($2, encrypted_refresh_token),
              token_expires_at = $3,
              refresh_token_expires_at = $4,
+             oauth_authorized_at = $6,
              oauth_state = NULL,
              last_sync_error = NULL
          WHERE id = $5
          RETURNING id, account_name, ebay_user_id`,
-        [encryptedAccess, encryptedRefresh, accessExpiresAt, refreshExpiresAt, targetAccountId]
+        [
+          encryptedAccess,
+          encryptedRefresh,
+          accessExpiresAt,
+          refreshExpiresAt,
+          targetAccountId,
+          now,
+        ]
       );
       accountId = String(updateRes.rows[0].id);
       accountName = String(updateRes.rows[0].account_name);
@@ -272,8 +290,8 @@ export async function exchangeCodeForTokens(
         `INSERT INTO ebay_accounts (
           account_name, ebay_user_id, marketplace, status, connection_mode,
           encrypted_access_token, encrypted_refresh_token,
-          token_expires_at, refresh_token_expires_at, oauth_state, last_sync_error
-        ) VALUES ($1, $2, $3, 'connected', 'oauth', $4, $5, $6, $7, NULL, NULL)
+          token_expires_at, refresh_token_expires_at, oauth_authorized_at, oauth_state, last_sync_error
+        ) VALUES ($1, $2, $3, 'connected', 'oauth', $4, $5, $6, $7, $8, NULL, NULL)
         ON CONFLICT (ebay_user_id) DO UPDATE SET
           status = 'connected',
           connection_mode = 'oauth',
@@ -281,6 +299,7 @@ export async function exchangeCodeForTokens(
           encrypted_refresh_token = COALESCE(EXCLUDED.encrypted_refresh_token, ebay_accounts.encrypted_refresh_token),
           token_expires_at = EXCLUDED.token_expires_at,
           refresh_token_expires_at = EXCLUDED.refresh_token_expires_at,
+          oauth_authorized_at = EXCLUDED.oauth_authorized_at,
           oauth_state = NULL,
           last_sync_error = NULL
         RETURNING id, account_name, ebay_user_id`,
@@ -292,6 +311,7 @@ export async function exchangeCodeForTokens(
           encryptedRefresh,
           accessExpiresAt,
           refreshExpiresAt,
+          now,
         ]
       );
       accountId = String(upsertRes.rows[0].id);
@@ -411,6 +431,7 @@ export async function disconnectAccount(accountId: string): Promise<void> {
            encrypted_refresh_token = NULL,
            token_expires_at = NULL,
            refresh_token_expires_at = NULL,
+           oauth_authorized_at = NULL,
            oauth_state = NULL,
            last_sync_error = NULL
        WHERE id = $1
@@ -425,6 +446,11 @@ export async function disconnectAccount(accountId: string): Promise<void> {
     await client.query(
       `INSERT INTO sync_logs (account_id, sync_type, status, message)
        VALUES ($1, 'manual', 'success', 'Account disconnected and OAuth tokens cleared')`,
+      [accountId]
+    );
+
+    await client.query(
+      'UPDATE ebay_active_listings SET is_active = FALSE WHERE account_id = $1',
       [accountId]
     );
 

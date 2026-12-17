@@ -26,10 +26,12 @@ const envSchema = z.object({
   // eBay OAuth 2.0 (optional initially so test mode works before live credentials are added)
   EBAY_CLIENT_ID: z.string().trim().optional().default(''),
   EBAY_CLIENT_SECRET: z.string().trim().optional().default(''),
+  // This is the eBay-configured RuName, not the backend callback URL.
   EBAY_REDIRECT_URI: z
     .string()
     .trim()
-    .default('http://localhost:4000/api/ebay/callback'),
+    .optional()
+    .default(''),
   EBAY_ENV: z
     .string()
     .trim()

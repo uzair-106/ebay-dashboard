@@ -17,7 +17,7 @@ import { ebaySyncService } from '../services/ebaySyncService';
 
 const exchangeCodeSchema = z.object({
   code: z.string().min(1, 'Authorization code is required'),
-  state: z.string().optional(),
+  state: z.string().min(1, 'OAuth state parameter is required'),
 });
 
 export async function getEbayAuthUrl(
@@ -68,19 +68,26 @@ export async function getEbayCallback(req: Request, res: Response): Promise<void
   }
 
   try {
+    if (!state) {
+      throw new OAuthFlowError('OAuth state parameter is missing; start authorization again.');
+    }
+
     const { accountId, accountName } = await exchangeCodeForTokens(code, state);
 
-    // Trigger initial sync; if it fails (e.g. missing optional scopes), still mark OAuth connected
     try {
       await ebaySyncService.syncAccount(accountId, 'manual', { force: true });
     } catch (syncErr) {
-      console.warn('Initial post-OAuth sync warning:', syncErr);
+      console.warn('Initial post-OAuth sync warning:', {
+        accountId,
+        error: syncErr instanceof Error ? syncErr.message : 'Unknown sync error',
+      });
     }
 
     const nameParam = encodeURIComponent(accountName);
     res.redirect(`${frontendBase}/accounts?oauth=success&account=${nameParam}`);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'OAuth callback failed';
+    console.error('eBay OAuth callback failed:', message);
     res.redirect(`${frontendBase}/accounts?oauth=error&message=${encodeURIComponent(message)}`);
   }
 }
@@ -101,8 +108,14 @@ export async function postExchangeCode(
     }
 
     const account = await exchangeCodeForTokens(parsed.data.code, parsed.data.state);
-    await ebaySyncService.syncAccount(account.accountId, 'manual', { force: true }).catch(() => null);
-    res.status(200).json({ ok: true, ...account });
+    let syncWarning: string | undefined;
+    try {
+      await ebaySyncService.syncAccount(account.accountId, 'manual', { force: true });
+    } catch (syncErr) {
+      syncWarning = syncErr instanceof Error ? syncErr.message : 'Initial sync failed';
+      console.warn('Initial post-OAuth sync warning:', { accountId: account.accountId, error: syncWarning });
+    }
+    res.status(200).json({ ok: true, ...account, ...(syncWarning ? { sync_warning: syncWarning } : {}) });
   } catch (err) {
     if (err instanceof OAuthNotConfiguredError || err instanceof OAuthFlowError) {
       res.status(400).json({ error: err.message });
